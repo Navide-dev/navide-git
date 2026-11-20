@@ -16,9 +16,11 @@ concurrency:
 
 env:
   # The Navide release whose assets carry @navide/plugin-{contracts,sdk,ui}
-  # 1.x tarballs. package-lock.json pins each tarball's sha512, so npm ci
-  # refuses a tarball that differs from the one the lock was made with.
-  NAVIDE_PUBLIC_PACKAGES_TAG: v0.2.46
+  # 1.x tarballs: its own non-semver tag, never marked Latest, so the App's
+  # updater and the download mirror never see it. package-lock.json pins each
+  # tarball's sha512, so npm ci refuses a tarball that differs from the one
+  # the lock was made with.
+  NAVIDE_PUBLIC_PACKAGES_TAG: plugin-packages-1.0.0
 
 jobs:
   test:

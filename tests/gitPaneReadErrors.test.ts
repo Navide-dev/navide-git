@@ -3,9 +3,9 @@ import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 
 // The Git panel shows why a history or commit read failed.
-const root = join(__dirname, '..', '..', '..')
+const root = join(__dirname, '..')
 const copies = {
-  plugin: readFileSync(join(root, 'plugins/navide-git/src/components/GitPane.vue'), 'utf8'),
+  plugin: readFileSync(join(root, 'src/components/GitPane.vue'), 'utf8'),
 }
 
 describe.each(Object.entries(copies))('GitPane (%s) — read errors', (_name, source) => {

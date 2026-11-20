@@ -4,11 +4,9 @@ import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import { GIT_EVENT_TYPES, GIT_REQUEST_TYPES } from '../gitTransport'
 
-const repositoryRoot = fileURLToPath(new URL('../../../../../', import.meta.url))
-const gitConsumerRoots = [
-  join(repositoryRoot, 'src/renderer/src'),
-  join(repositoryRoot, 'plugins/navide-git/src'),
-]
+// The plugin's half; the Navide repository checks the Host's own Git calls
+// against its copy of the bridge contract.
+const gitConsumerRoots = [fileURLToPath(new URL('../../', import.meta.url))]
 
 function collectGitConsumerSources(directory: string): string[] {
   return readdirSync(directory, { withFileTypes: true })
@@ -44,11 +42,11 @@ const requestCallPattern = /\b(?:send|runWrite)\s*(?:<[^()]*?>\s*)?\(\s*['"](git
 const eventSubscriptionPattern = /\bon\s*\(\s*['"](git\.[a-z_]+)['"]/g
 
 describe('Git transport inventory', () => {
-  it('matches every Git request issued by the plugin and the Host', () => {
+  it('matches every Git request issued by the plugin', () => {
     expect(collectGitTypes(requestCallPattern)).toEqual([...GIT_REQUEST_TYPES].sort())
   })
 
-  it('matches every Git event subscribed by the plugin and the Host', () => {
+  it('matches every Git event subscribed by the plugin', () => {
     expect(collectGitTypes(eventSubscriptionPattern)).toEqual([...GIT_EVENT_TYPES].sort())
   })
 })

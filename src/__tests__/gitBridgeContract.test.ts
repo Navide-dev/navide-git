@@ -4,9 +4,9 @@ import contract from '../git-feature/gitBridgeContract.json'
 import { GIT_BRIDGE_VERSION, GIT_EVENT_TYPES, GIT_REQUEST_TYPES } from '../git-feature/gitTransport'
 
 // navide.git's copy of the bridge contract it was built against
-// (../git-feature/gitBridgeContract.json). The Host checks its own copy in
-// src/main/plugins/gitBridgeContract.test.ts; the two must stay identical
-// (tests/infrastructure/gitBridgeContract.test.ts) while both live here.
+// (../git-feature/gitBridgeContract.json). The Navide repository checks the
+// Host's own copy (src/main/plugins/gitBridgeContract.test.ts); a Host change
+// to the contract bumps its version, and this copy follows that version.
 
 const FROZEN: Record<string, string> = {
   '1.0.0': 'e5662703a772cf81a61047764c8e87feac60164cb95014b7f4e5fff1b517c7ec',

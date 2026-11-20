@@ -22,7 +22,7 @@ type CommandResult = {
   stderr: string
 }
 
-const repositoryRoot = resolve(import.meta.dirname, '../../..')
+const packageRoot = resolve(import.meta.dirname, '..')
 
 function packageManager(): { command: string; prefix: string[] } {
   const inherited = process.env.npm_execpath ?? ''
@@ -106,14 +106,6 @@ async function runNodeEntryOrThrow(entry: string, args: string[], cwd: string): 
     throw new Error(`node ${entry} ${args.join(' ')} failed in ${cwd}\n${result.stdout}\n${result.stderr}`)
   }
   return result
-}
-
-function vueTscEntry(consumerEntry: string): string {
-  // Bun's loader cannot apply Volar's `tsc` bootstrap, so a direct vue-tsc
-  // entry reports TS2307 for every .vue import. Under Bun the same typecheck
-  // runs through the repository's explicit adapter; the consumer's vue-tsc is
-  // the same installed package. Node keeps the consumer entry unchanged.
-  return process.versions.bun ? join(repositoryRoot, 'scripts/bun/vue-tsc.cjs') : consumerEntry
 }
 
 async function runCommandOrThrow(command: string, args: string[], cwd: string): Promise<CommandResult> {
@@ -330,7 +322,7 @@ describe('navide.git public composition', () => {
       const externalProject = join(temporaryRoot, 'consumer')
       mkdirSync(externalProject)
       try {
-        // Built and packed once for the whole run by tests/support/publicPackagesSetup.ts.
+        // Packed once for the whole run by tests/support/packedPackages.ts.
         const packageTarballs = inject('publicPackageTarballs')
         expect(Object.keys(packageTarballs).sort()).toEqual([
           '@navide/navide-git',
@@ -340,15 +332,15 @@ describe('navide.git public composition', () => {
         ])
 
         const versions = {
-          '@types/node': installedVersion(repositoryRoot, '@types/node'),
-          '@vitejs/plugin-vue': installedVersion(repositoryRoot, '@vitejs/plugin-vue'),
-          typescript: installedVersion(repositoryRoot, 'typescript'),
-          vite: installedVersion(repositoryRoot, 'vite'),
-          vue: installedVersion(repositoryRoot, 'vue'),
-          'vue-i18n': installedVersion(repositoryRoot, 'vue-i18n'),
-          'vue-tsc': installedVersionOrUndefined(repositoryRoot, 'vue-tsc'),
+          '@types/node': installedVersion(packageRoot, '@types/node'),
+          '@vitejs/plugin-vue': installedVersion(packageRoot, '@vitejs/plugin-vue'),
+          typescript: installedVersion(packageRoot, 'typescript'),
+          vite: installedVersion(packageRoot, 'vite'),
+          vue: installedVersion(packageRoot, 'vue'),
+          'vue-i18n': installedVersion(packageRoot, 'vue-i18n'),
+          'vue-tsc': installedVersionOrUndefined(packageRoot, 'vue-tsc'),
         }
-        expect(versions.vite).toBe('6.4.5')
+        expect(versions.vite).toMatch(/^6\./)
         writeConsumerProject(externalProject, packageTarballs, versions)
 
         for (const packageName of Object.keys(packageTarballs)) {
@@ -356,7 +348,7 @@ describe('navide.git public composition', () => {
           await extractPackageTarball(packageTarballs[packageName], installedPackage, externalProject)
           expect(lstatSync(installedPackage).isSymbolicLink(), packageName).toBe(false)
           expect(readFileSync(join(installedPackage, 'package.json'), 'utf8')).toContain(`"name": "${packageName}"`)
-          expect(realpathSync(installedPackage), packageName).not.toContain(repositoryRoot)
+          expect(realpathSync(installedPackage), packageName).not.toContain(packageRoot)
         }
         for (const packageName of [
           '@types/node',
@@ -367,13 +359,13 @@ describe('navide.git public composition', () => {
           'vue-i18n',
           ...(versions['vue-tsc'] ? ['vue-tsc'] : []),
         ]) {
-          linkThirdPartyPackage(repositoryRoot, externalProject, packageName)
+          linkThirdPartyPackage(packageRoot, externalProject, packageName)
         }
 
         const externalRequire = createRequire(join(externalProject, 'package.json'))
         if (versions['vue-tsc']) {
           const vueTscCli = resolveInstalledPackageBin(externalProject, 'vue-tsc', 'vue-tsc', externalRequire)
-          await runNodeEntryOrThrow(vueTscEntry(vueTscCli), ['--noEmit', '--project', join(externalProject, 'tsconfig.json')], externalProject)
+          await runNodeEntryOrThrow(vueTscCli, ['--noEmit', '--project', join(externalProject, 'tsconfig.json')], externalProject)
         }
 
         const viteCli = resolveInstalledPackageBin(externalProject, 'vite', 'vite', externalRequire)

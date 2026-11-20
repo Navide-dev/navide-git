@@ -3,9 +3,10 @@ import { join, relative, resolve } from 'node:path'
 import ts from 'typescript'
 import { describe, expect, it } from 'vitest'
 
-const repositoryRoot = resolve(import.meta.dirname, '../../..')
-const publicVueRoot = join(repositoryRoot, 'packages/plugin-ui/src')
-const pluginRoot = join(repositoryRoot, 'plugins/navide-git/src')
+// The public package's own independence from Host paths is checked where it
+// is built, in the Navide repository.
+const packageRoot = resolve(import.meta.dirname, '..')
+const pluginRoot = join(packageRoot, 'src')
 
 function sourceFiles(root: string): string[] {
   if (!existsSync(root)) return []
@@ -44,7 +45,7 @@ function importSpecifiersMentioning(path: string, needles: readonly string[]): s
 describe('public Vue plugin ownership boundary', () => {
   it('publishes explicit shared and foundation subpaths', () => {
     const manifest = JSON.parse(
-      readFileSync(join(repositoryRoot, 'packages/plugin-ui/package.json'), 'utf8'),
+      readFileSync(join(packageRoot, 'node_modules/@navide/plugin-ui/package.json'), 'utf8'),
     ) as { exports: Record<string, unknown> }
 
     expect(Object.keys(manifest.exports).sort()).toEqual([
@@ -58,21 +59,6 @@ describe('public Vue plugin ownership boundary', () => {
     ])
   })
 
-  it('keeps the public Vue package independent from Host implementation paths', () => {
-    for (const path of sourceFiles(publicVueRoot)) {
-      const imports = importSpecifiersMentioning(path, ['@navide/plugin-ui/shared', 'src/renderer', 'electron'])
-      expect(imports, relative(repositoryRoot, path)).not.toContain('@navide/plugin-ui/shared')
-      expect(
-        imports.some((specifier) => specifier.includes('src/renderer')),
-        relative(repositoryRoot, path),
-      ).toBe(false)
-      expect(
-        imports.some((specifier) => specifier === 'electron'),
-        relative(repositoryRoot, path),
-      ).toBe(false)
-    }
-  })
-
   it('limits navide.git to public packages and package-local Git modules', () => {
     const forbidden = [
       '@navide/terminal',
@@ -84,11 +70,11 @@ describe('public Vue plugin ownership boundary', () => {
       for (const specifier of imports) {
         expect(
           forbidden.includes(specifier),
-          `${relative(repositoryRoot, path)}: ${specifier}`,
+          `${relative(packageRoot, path)}: ${specifier}`,
         ).toBe(false)
         expect(
           specifier.includes('src/renderer'),
-          `${relative(repositoryRoot, path)}: ${specifier}`,
+          `${relative(packageRoot, path)}: ${specifier}`,
         ).toBe(false)
       }
     }

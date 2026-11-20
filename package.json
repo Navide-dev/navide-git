@@ -2,13 +2,20 @@
   "name": "@navide/navide-git",
   "description": "Navide Git plugin and consumer-injected Vue composition surfaces.",
   "license": "MIT",
-  "publishConfig": { "access": "public" },
-  "files": ["src", "!src/**/*.test.ts", "!src/**/__tests__"],
+  "publishConfig": {
+    "access": "public"
+  },
+  "files": [
+    "src",
+    "!src/**/*.test.ts",
+    "!src/**/__tests__"
+  ],
   "type": "module",
   "version": "1.0.10",
   "scripts": {
     "build": "vite build",
     "typecheck": "vue-tsc --noEmit -p tsconfig.json",
+    "test": "vitest run",
     "check": "navide-plugin validate dist",
     "package": "navide-plugin package dist --out navide-git.vsix"
   },
@@ -21,18 +28,20 @@
     "#git-feature/testing": "./src/git-feature/testing.ts"
   },
   "dependencies": {
-    "@navide/plugin-contracts": "^1.0.0",
-    "@navide/plugin-sdk": "^1.0.0",
-    "@navide/plugin-ui": "^1.0.0",
+    "@navide/plugin-contracts": "file:vendor/navide-plugin-contracts-1.0.0.tgz",
+    "@navide/plugin-sdk": "file:vendor/navide-plugin-sdk-1.0.0.tgz",
+    "@navide/plugin-ui": "file:vendor/navide-plugin-ui-1.0.0.tgz",
     "vue": "^3.5.13",
     "vue-i18n": "^10.0.5 || ^11.0.0"
   },
   "devDependencies": {
     "@types/node": "^22",
     "@vitejs/plugin-vue": "^5.2.1",
+    "@vue/test-utils": "^2.5.1",
+    "happy-dom": "^21.0.4",
     "typescript": "^5.7.2",
     "vite": "^6.4.4",
-    "vue-tsc": "^2.1.10",
-    "vitest": "^3.2.7"
+    "vitest": "^3.2.7",
+    "vue-tsc": "^2.1.10"
   }
 }

@@ -23,21 +23,18 @@ import { describe, expect, it } from 'vitest'
  * theme, and its `loadTheme({ theme, theme_custom })` at the project-load path
  * is the legitimate use this rule exists to distinguish from.
  */
-const repoRoot = resolve(import.meta.dirname, '../../../..')
+const packageRoot = resolve(import.meta.dirname, '../..')
 
 const SURFACES = [
-  'plugins/navide-git/src/GitLeftApp.vue',
-  'plugins/navide-git/src/GitWindowApp.vue',
-  // The Plans window is a separate file from the v2 package but the same kind
-  // of surface, with the same store.
-  'src/renderer/src/PlanWindowApp.vue',
+  'src/GitLeftApp.vue',
+  'src/GitWindowApp.vue',
 ]
 
 describe('plugin surface theme call sites', () => {
   it('never hands loadTheme a backend fallback', () => {
     const offenders: string[] = []
     for (const relative of SURFACES) {
-      const source = readFileSync(resolve(repoRoot, relative), 'utf8')
+      const source = readFileSync(resolve(packageRoot, relative), 'utf8')
       for (const [index, line] of source.split('\n').entries()) {
         if (/\bloadTheme\(\s*[^)\s]/.test(line)) {
           offenders.push(`${relative}:${index + 1} — ${line.trim()}`)
@@ -51,7 +48,7 @@ describe('plugin surface theme call sites', () => {
     // Guards against the list above silently going stale — a renamed or moved
     // surface would otherwise make this suite pass by watching nothing.
     for (const relative of SURFACES) {
-      const source = readFileSync(resolve(repoRoot, relative), 'utf8')
+      const source = readFileSync(resolve(packageRoot, relative), 'utf8')
       expect({ relative, calls: /\bloadTheme\(/.test(source) }).toEqual({ relative, calls: true })
     }
   })

@@ -1,0 +1,65 @@
+# DRAFT — not active. Move to .github/workflows/ci.yml once the Navide GitHub
+# Release that carries the public package tarballs exists.
+name: navide.git
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+env:
+  # The Navide release whose assets carry @navide/plugin-{contracts,sdk,ui}
+  # 1.x tarballs. package-lock.json pins each tarball's sha512, so npm ci
+  # refuses a tarball that differs from the one the lock was made with.
+  NAVIDE_PUBLIC_PACKAGES_TAG: v0.2.46
+
+jobs:
+  test:
+    # One universal package and no backend: one runner is enough.
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Set up Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          cache: npm
+      - name: Fetch the public package tarballs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p vendor
+          gh release download "$NAVIDE_PUBLIC_PACKAGES_TAG" --repo Navide-dev/Navide \
+            --pattern 'navide-plugin-contracts-1.*.tgz' \
+            --pattern 'navide-plugin-sdk-1.*.tgz' \
+            --pattern 'navide-plugin-ui-1.*.tgz' \
+            --dir vendor
+      - name: Install locked dependencies
+        run: npm ci
+      - name: Typecheck
+        run: npm run typecheck
+      - name: Tests
+        run: npm test -- --reporter=default --reporter=junit --outputFile.junit=test-results/navide-git.xml
+      - name: Build, validate and package
+        run: |
+          npm run build
+          npm run check
+          npm run package
+      - name: Upload the package and test results
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: navide-git
+          path: |
+            navide-git.vsix
+            test-results/
+          retention-days: 7

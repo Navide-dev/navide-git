@@ -1,10 +1,10 @@
 import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { loadPluginDir } from '../../../src/main/plugins/installedPlugins'
 
-const repositoryRoot = resolve(import.meta.dirname, '../../..')
-const packageRoot = join(repositoryRoot, 'plugins/navide-git')
+// The Manifest v2 loader check runs on the build: `npm run build && npm run check`
+// (navide-plugin validate dist).
+const packageRoot = resolve(import.meta.dirname, '..')
 
 function sourceText(root: string): string {
   return readdirSync(root, { withFileTypes: true })
@@ -48,23 +48,9 @@ describe('navide.git production package boundary', () => {
     expect(existsSync(join(packageRoot, 'assets/git.png'))).toBe(true)
   })
 
-  it('loads through the same Manifest v2 directory loader as third-party packages', () => {
-    const scanned = loadPluginDir(packageRoot)
-    expect(scanned.error).toBeUndefined()
-    expect(scanned.descriptor?.id).toBe('navide.git')
-    expect(scanned.descriptor?.packageVersion).toBe('1.0.10')
-    expect(scanned.descriptor?.views?.map((view) => view.contributionKey)).toEqual([
-      'navide.git.left',
-      'navide.git.branch-detail',
-      'navide.git.window',
-    ])
-  })
-
   it('owns Git source locally without a private feature package mirror', () => {
     expect(existsSync(join(packageRoot, 'src/git-feature/index.ts'))).toBe(true)
     expect(existsSync(join(packageRoot, 'src/GitWindowApp.vue'))).toBe(true)
-    expect(existsSync(join(repositoryRoot, 'packages/features'))).toBe(false)
-    expect(existsSync(join(repositoryRoot, 'packages/internal'))).toBe(false)
   })
 
   it('does not concatenate numeric suffixes onto CSS custom-property values', () => {

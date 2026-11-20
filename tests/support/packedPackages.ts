@@ -1,12 +1,13 @@
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync, readdirSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import type { TestProject } from 'vitest/node'
 
 // Vitest globalSetup for the composition test: packs this plugin once and
 // hands the test the tarballs an external consumer installs — the plugin's
-// own and the public @navide packages under vendor/.
+// own and the public @navide packages exactly as package-lock.json resolved
+// them (the Navide GitHub Release; npm ci has them in its cache already).
 
 declare module 'vitest' {
   export interface ProvidedContext {
@@ -15,26 +16,24 @@ declare module 'vitest' {
 }
 
 const packageRoot = resolve(import.meta.dirname, '../..')
-const vendored: Record<string, RegExp> = {
-  '@navide/plugin-contracts': /^navide-plugin-contracts-\d+\.\d+\.\d+\.tgz$/,
-  '@navide/plugin-sdk': /^navide-plugin-sdk-\d+\.\d+\.\d+\.tgz$/,
-  '@navide/plugin-ui': /^navide-plugin-ui-\d+\.\d+\.\d+\.tgz$/,
-}
+const publicPackages = ['@navide/plugin-contracts', '@navide/plugin-sdk', '@navide/plugin-ui']
 
 export default function setup(project: TestProject): () => void {
   const packDirectory = mkdtempSync(join(tmpdir(), 'navide-git-pack-'))
-  const vendorFiles = readdirSync(join(packageRoot, 'vendor'))
-  const tarballs: Record<string, string> = {}
-  for (const [name, pattern] of Object.entries(vendored)) {
-    const matches = vendorFiles.filter((file) => pattern.test(file))
-    if (matches.length !== 1) throw new Error(`expected one ${name} tarball in vendor/, found ${matches.length}`)
-    tarballs[name] = join(packageRoot, 'vendor', matches[0])
-  }
   const npm = process.platform === 'win32' ? 'npm.cmd' : 'npm'
-  const packed = execFileSync(npm, ['pack', '--pack-destination', packDirectory, '--silent'], {
+  const pack = (spec: string): string => join(packDirectory, execFileSync(npm, ['pack', spec, '--pack-destination', packDirectory, '--silent'], {
     cwd: packageRoot, encoding: 'utf8', shell: process.platform === 'win32',
-  }).trim().split('\n').pop()!
-  tarballs['@navide/navide-git'] = join(packDirectory, packed)
+  }).trim().split('\n').pop()!)
+  const lock = JSON.parse(readFileSync(join(packageRoot, 'package-lock.json'), 'utf8')) as {
+    packages: Record<string, { resolved?: string }>
+  }
+  const tarballs: Record<string, string> = {}
+  for (const name of publicPackages) {
+    const resolved = lock.packages[`node_modules/${name}`]?.resolved
+    if (!resolved) throw new Error(`package-lock.json does not resolve ${name}`)
+    tarballs[name] = pack(resolved)
+  }
+  tarballs['@navide/navide-git'] = pack('.')
   project.provide('publicPackageTarballs', tarballs)
   return () => rmSync(packDirectory, { recursive: true, force: true })
 }

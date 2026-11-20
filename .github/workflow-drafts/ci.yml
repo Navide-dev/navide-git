@@ -14,14 +14,6 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
-env:
-  # The Navide release whose assets carry @navide/plugin-{contracts,sdk,ui}
-  # 1.x tarballs: its own non-semver tag, never marked Latest, so the App's
-  # updater and the download mirror never see it. package-lock.json pins each
-  # tarball's sha512, so npm ci refuses a tarball that differs from the one
-  # the lock was made with.
-  NAVIDE_PUBLIC_PACKAGES_TAG: plugin-packages-1.0.0
-
 jobs:
   test:
     # One universal package and no backend: one runner is enough.
@@ -35,16 +27,6 @@ jobs:
         with:
           node-version: 22
           cache: npm
-      - name: Fetch the public package tarballs
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          mkdir -p vendor
-          gh release download "$NAVIDE_PUBLIC_PACKAGES_TAG" --repo Navide-dev/Navide \
-            --pattern 'navide-plugin-contracts-1.*.tgz' \
-            --pattern 'navide-plugin-sdk-1.*.tgz' \
-            --pattern 'navide-plugin-ui-1.*.tgz' \
-            --dir vendor
       - name: Install locked dependencies
         run: npm ci
       - name: Typecheck

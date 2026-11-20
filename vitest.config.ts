@@ -2,7 +2,7 @@ import { defineConfig } from 'vitest/config'
 import vue from '@vitejs/plugin-vue'
 
 // Self-contained: the public @navide packages resolve from node_modules (the
-// packed tarballs under vendor/), not from a Navide checkout.
+// tarballs a Navide GitHub Release carries), not from a Navide checkout.
 const excluded = ['**/node_modules/**', '**/dist/**']
 const setupFiles = ['src/gitMessages.ts']
 const heavy = ['tests/compositionBoundary.test.ts']

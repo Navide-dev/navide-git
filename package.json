@@ -28,9 +28,9 @@
     "#git-feature/testing": "./src/git-feature/testing.ts"
   },
   "dependencies": {
-    "@navide/plugin-contracts": "file:vendor/navide-plugin-contracts-1.0.0.tgz",
-    "@navide/plugin-sdk": "file:vendor/navide-plugin-sdk-1.0.0.tgz",
-    "@navide/plugin-ui": "file:vendor/navide-plugin-ui-1.0.0.tgz",
+    "@navide/plugin-contracts": "https://github.com/Navide-dev/Navide/releases/download/plugin-packages-1.0.0/navide-plugin-contracts-1.0.0.tgz",
+    "@navide/plugin-sdk": "https://github.com/Navide-dev/Navide/releases/download/plugin-packages-1.0.0/navide-plugin-sdk-1.0.0.tgz",
+    "@navide/plugin-ui": "https://github.com/Navide-dev/Navide/releases/download/plugin-packages-1.0.0/navide-plugin-ui-1.0.0.tgz",
     "vue": "^3.5.13",
     "vue-i18n": "^10.0.5 || ^11.0.0"
   },

@@ -1,6 +1,3 @@
 node_modules/
 dist/
 *.vsix
-# The public @navide packages, fetched from a Navide GitHub Release (CI) or
-# packed locally with scripts/publish-public-packages.sh in the Navide repo.
-vendor/

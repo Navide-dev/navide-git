@@ -37,7 +37,7 @@ describe('navide.git public package boundary', () => {
       'vue',
       'vue-i18n',
     ])
-    // A 1.x range, or a 1.x tarball of the public package (vendor/ or a
+    // A 1.x range, or a 1.x tarball of the public package (a local file or a
     // Navide GitHub Release).
     for (const name of ['@navide/plugin-contracts', '@navide/plugin-sdk', '@navide/plugin-ui']) {
       const tarball = new RegExp(`/${name.replace('@navide/', 'navide-')}-1\\.\\d+\\.\\d+\\.tgz$`)

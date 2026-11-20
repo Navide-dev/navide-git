@@ -1,0 +1,57 @@
+{
+  "es-ES": [
+    "action.row-editor",
+    "label.base",
+    "label.base-placeholder",
+    "label.issues",
+    "label.merge-base",
+    "label.review-general-finding",
+    "label.stashes"
+  ],
+  "fr-FR": [
+    "label.base",
+    "label.base-placeholder",
+    "label.blame",
+    "label.branches",
+    "label.col-date",
+    "label.col-description",
+    "label.detail-parents",
+    "label.merge-base",
+    "label.message"
+  ],
+  "de-DE": [
+    "action.cherry-pick",
+    "label.blame",
+    "label.branches",
+    "label.col-graph",
+    "label.issues",
+    "label.name",
+    "label.remotes",
+    "label.stashes",
+    "label.status",
+    "label.tags"
+  ],
+  "pt-BR": [
+    "action.row-editor",
+    "label.base",
+    "label.base-placeholder",
+    "label.branches",
+    "label.issues",
+    "label.merge-base",
+    "label.stashes",
+    "label.status",
+    "label.tags"
+  ],
+  "ru-RU": [
+    "label.issues"
+  ],
+  "vi-VN": [
+    "action.clone",
+    "action.fetch",
+    "label.blame"
+  ],
+  "ja-JP": [],
+  "ko-KR": [],
+  "zh-CN": [],
+  "zh-TW": []
+}

@@ -20,6 +20,7 @@
 // surface is `window.nav`.
 
 import { ref, type Ref } from 'vue'
+import { adaptPublicResult, CREDENTIAL_EVENTS, toPublicCall } from './publicCapabilityMap'
 
 type BackendStatus = 'starting' | 'connecting' | 'connected' | 'disconnected' | 'error'
 
@@ -47,7 +48,6 @@ interface CapabilityResponse {
 }
 interface NavBridge {
   callCapability(ns: string, method: string, args?: unknown): Promise<CapabilityResponse>
-  callHostAction?(action: string, args?: unknown): Promise<CapabilityResponse>
   on(type: string, cb: (data: unknown) => void): () => void
   ready(): void
 }
@@ -182,12 +182,24 @@ function isManifestV2Runtime(): boolean {
   return new URLSearchParams(window.location.search).get('v2') === '1'
 }
 
+/** The workspace the Host bound this view to (`?workspace_path=`). */
+function boundWorkspacePath(): string {
+  if (typeof window === 'undefined' || !window.location) return ''
+  return new URLSearchParams(window.location.search).get('workspace_path') ?? ''
+}
+
+function refused(code: string, message: string): Promise<CapabilityResponse> {
+  return Promise.resolve({ reqId: '', ok: false, error: { code, message } })
+}
+
+// Manifest v2 runtime (navide.git >= 1.1.0): every request goes through the
+// public capability catalog. No Host action is used here, so the Host's private
+// Git bridge stays for older packages only.
 function v2Capability(
   type: string,
   payload: Record<string, unknown>,
   bridge: NavBridge,
 ): Promise<CapabilityResponse> | null {
-  const callHostAction = bridge.callHostAction
   if (type === 'fs.listFilesFlat') {
     return bridge.callCapability('fs', 'listFilesFlat', {
       query: payload.query,
@@ -203,13 +215,14 @@ function v2Capability(
       ...(type === 'fs.writeFile' ? { content: payload.content } : {}),
     })
   }
-  if ((type.startsWith('git.') || type.startsWith('issues.') || type.startsWith('fs.')) && callHostAction) {
-    const action = type.startsWith('git.')
-      ? 'git.request'
-      : type.startsWith('issues.')
-        ? 'issues.request'
-        : 'fs.request'
-    return callHostAction(action, { type, payload })
+  const publicCall = toPublicCall(type, payload, boundWorkspacePath())
+  if (publicCall) {
+    if ('error' in publicCall) return refused(publicCall.error.code, publicCall.error.message)
+    return bridge.callCapability(publicCall.ns, publicCall.method, publicCall.args).then((response) =>
+      response.ok ? { ...response, result: adaptPublicResult(type, response.result) } : response)
+  }
+  if (type.startsWith('git.') || type.startsWith('issues.') || type.startsWith('fs.')) {
+    return refused('UNMAPPED_CAPABILITY', `no public capability for '${type}'`)
   }
   if (type === 'ui.open_in_editor') {
     return bridge.callCapability('ui', 'openInEditor', {
@@ -218,9 +231,9 @@ function v2Capability(
     })
   }
   if (type === 'ui.open_external') return bridge.callCapability('ui', 'openExternal', { url: payload.url })
-  if (type === 'ui.reveal_path' || type === 'ui.open_workspace' || type === 'ui.pick_folder') {
-    if (!callHostAction) return Promise.resolve({ reqId: '', ok: false, error: { code: 'CAPABILITY_DENIED' } })
-    return callHostAction('ui.request', { type, payload })
+  if (type === 'ui.open_workspace') {
+    // Opening a workspace needs a Host picker grant (ui.openWorkspace).
+    return refused('CAPABILITY_DENIED', 'workspace paths require a Host picker grant')
   }
   if (type.startsWith('aiCli.')) {
     return bridge.callCapability('aiCli', type.slice('aiCli.'.length), payload)
@@ -230,11 +243,7 @@ function v2Capability(
   }
   if (type === 'shell.run') return bridge.callCapability('shell', 'run', { command: payload.command })
   if (type === 'terminal.create' || type.startsWith('terminal.')) {
-    return Promise.resolve({
-      reqId: '',
-      ok: false,
-      error: { code: 'CAPABILITY_DENIED', message: 'raw terminal access is denied to the Git package' },
-    })
+    return refused('CAPABILITY_DENIED', 'raw terminal access is denied to the Git package')
   }
   if (type === 'agent_msg.list') {
     return Promise.resolve({ reqId: '', ok: true, result: { panes: [] } })
@@ -392,6 +401,10 @@ export function useBackend(): {
   }
 
   function on(type: string, cb: (payload: unknown) => void): () => void {
+    // The credential prompt arrives as the public shell events; hand it to the
+    // Git UI in the shape it has always read.
+    const credential = isManifestV2Runtime() ? CREDENTIAL_EVENTS[type] : undefined
+    if (credential) return navBridge().on(credential.address, (payload) => cb(credential.adapt(payload)))
     return navBridge().on(type, cb)
   }
 

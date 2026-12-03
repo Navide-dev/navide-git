@@ -27,6 +27,7 @@ import type { GitTransportStatusSource } from '#git-feature'
 import type { GitContributionAction, GitContributionState } from './ports/gitContribution'
 import type { GitWorkspaceGrantPort } from './ports/gitSurface'
 import { navBridge } from './capabilityBackend'
+import { workspaceRelative } from './publicCapabilityMap'
 
 export interface PluginCapabilitySdk {
   readonly status: GitTransportStatusSource
@@ -38,9 +39,10 @@ export interface PluginCapabilitySdk {
     timeoutMs?: number,
   ): Promise<PortResponse<TPayload>>
   subscribe(type: string, callback: (payload: unknown) => void): () => void
-  hostRequest<TPayload = unknown>(
-    action: string,
-    payload?: Record<string, unknown>,
+  /** One public capability call, `address` being `<namespace>.<method>`. */
+  call<TPayload = unknown>(
+    address: string,
+    args?: Record<string, unknown>,
   ): Promise<PortResponse<TPayload>>
 }
 
@@ -62,20 +64,17 @@ export function createPluginCapabilitySdk(backend: {
   send: <TPayload = unknown>(type: string, payload?: Record<string, unknown>, timeoutMs?: number) => Promise<PortResponse<TPayload>>
   on: (type: string, callback: (payload: unknown) => void) => () => void
 }): PluginCapabilitySdk {
-  async function hostRequest<TPayload = unknown>(
-    action: string,
-    payload: Record<string, unknown> = {},
+  async function call<TPayload = unknown>(
+    address: string,
+    args: Record<string, unknown> = {},
   ): Promise<PortResponse<TPayload>> {
-    const call = navBridge().callHostAction
-    if (!call) {
-      return { ok: false, payload: null, error: { code: 'CAPABILITY_DENIED', message: 'Host action is unavailable' } }
-    }
-    let response: Awaited<ReturnType<typeof call>>
+    const dot = address.indexOf('.')
+    let response: Awaited<ReturnType<ReturnType<typeof navBridge>['callCapability']>>
     try {
-      response = await call(action, payload)
+      response = await navBridge().callCapability(address.slice(0, dot), address.slice(dot + 1), args)
     } catch (error) {
       // An IPC rejection must reach callers as a failed response, like every other failure.
-      return { ok: false, payload: null, error: { code: 'BROKER_ERROR', message: error instanceof Error ? error.message : 'Host action failed' } }
+      return { ok: false, payload: null, error: { code: 'BROKER_ERROR', message: error instanceof Error ? error.message : 'capability call failed' } }
     }
     return {
       ok: response.ok,
@@ -89,7 +88,7 @@ export function createPluginCapabilitySdk(backend: {
     autoRestart: backend.autoRestart,
     request: backend.send,
     subscribe: backend.on,
-    hostRequest,
+    call,
   }
 }
 
@@ -179,8 +178,16 @@ export function createPluginGitBranchDiffPort(sdk: PluginCapabilitySdk): GitBran
   }
 }
 
+const GIT_ACCOUNT_ADDRESSES: Readonly<Record<string, string>> = {
+  list: 'ui.listGitAccounts',
+  get_binding: 'ui.getGitAccountBinding',
+  add: 'ui.addGitAccount',
+  bind: 'ui.bindGitAccount',
+  unbind: 'ui.unbindGitAccount',
+}
+
 function hostPayload<T>(sdk: PluginCapabilitySdk, operation: string, payload: Record<string, unknown> = {}) {
-  return sdk.hostRequest<T>('git.account', { operation, payload })
+  return sdk.call<T>(GIT_ACCOUNT_ADDRESSES[operation], payload)
 }
 
 export function createPluginGitAccountPort(sdk: PluginCapabilitySdk): GitAccountPort {
@@ -243,28 +250,23 @@ export function createPluginGitAccountPort(sdk: PluginCapabilitySdk): GitAccount
 
 export function createPluginGitPaneUiPort(sdk: PluginCapabilitySdk): GitPaneUiPort {
   const windowUi = createPluginGitUiPort(sdk)
-  const request = <TPayload = unknown>(operation: string, payload: Record<string, unknown> = {}) =>
-    requireOk<TPayload>(sdk.hostRequest('git.contribution', { operation, payload }))
+  const contribution = createPluginGitContributionHostPort(sdk)
   return {
     async openInEditor(args) { await windowUi.openInEditor(args) },
     openExternal: windowUi.openExternal,
     revealPath: windowUi.revealPath,
-    async openPath(path) { await request('open_path', { path }) },
-    async openTempFile(name, content) { await request('open_temp_file', { name, content }) },
-    async pickWorkspace(defaultPath) {
-      const payload = await request<{ path: string | null; grant: string | null }>('pick_workspace', {
-        ...(defaultPath ? { default_path: defaultPath } : {}),
-      })
-      return typeof payload?.path === 'string' && typeof payload.grant === 'string'
-        ? { path: payload.path, grant: payload.grant }
-        : null
+    async openPath(path) { await contribution.dispatch({ operation: 'open_path', path }) },
+    async openTempFile(name, content) { await contribution.dispatch({ operation: 'open_temp_file', name, content }) },
+    pickWorkspace: (defaultPath) => pickWorkspace(sdk, defaultPath),
+    async openMainWindow(workspacePath) {
+      await contribution.dispatch({ operation: 'open_main_window', workspace_path: workspacePath })
     },
-    async openMainWindow(workspacePath) { await request('open_main_window', { workspace_path: workspacePath }) },
     async openBranchDiffWindow(workspacePath, base) {
-      await request('open_branch_diff_window', { workspace_path: workspacePath, base })
+      await contribution.dispatch({ operation: 'open_branch_diff_window', workspace_path: workspacePath, base })
     },
     async openGitWindow(args) {
-      await request('open_git_window', {
+      await contribution.dispatch({
+        operation: 'open_git_window',
         workspace_path: args.workspacePath,
         ...(args.filepath === undefined ? {} : { filepath: args.filepath }),
         ...(args.staged === undefined ? {} : { staged: args.staged }),
@@ -274,30 +276,98 @@ export function createPluginGitPaneUiPort(sdk: PluginCapabilitySdk): GitPaneUiPo
       })
     },
     async openGitHistoryWindow(workspacePath) {
-      await request('open_git_history_window', { workspace_path: workspacePath })
+      await contribution.dispatch({ operation: 'open_git_history_window', workspace_path: workspacePath })
     },
+  }
+}
+
+/** The Host folder picker (`ui.pickWorkspace`): the folder and the opaque grant
+ *  that later clones into or opens it. */
+async function pickWorkspace(sdk: PluginCapabilitySdk, defaultPath?: string): Promise<{ path: string; grant: string } | null> {
+  const payload = await requireOk<{ path?: unknown; grant?: unknown } | null>(
+    sdk.call('ui.pickWorkspace', defaultPath ? { defaultPath } : {}),
+  )
+  return typeof payload?.path === 'string' && typeof payload.grant === 'string'
+    ? { path: payload.path, grant: payload.grant }
+    : null
+}
+
+/** The bound workspace (`?workspace_path=`), the root every public path is
+ *  relative to. */
+function boundWorkspacePath(): string {
+  return typeof window === 'undefined' ? '' : new URLSearchParams(window.location.search).get('workspace_path') ?? ''
+}
+
+function repositoryPathOf(workspacePath: string): string {
+  const relative = workspaceRelative(boundWorkspacePath(), workspacePath)
+  if (relative === null) throw new Error('repository is outside the workspace')
+  return relative
+}
+
+/** The public call that serves one Git sidebar action (navide.git 1.1.0). */
+export function contributionCall(action: GitContributionAction): { address: string; args: Record<string, unknown> } {
+  const defined = (args: Record<string, unknown>): Record<string, unknown> =>
+    Object.fromEntries(Object.entries(args).filter(([, value]) => value !== undefined))
+  switch (action.operation) {
+    case 'changes_count': return { address: 'ui.setGitChangesCount', args: { count: action.count } }
+    case 'open_workspace': return { address: 'ui.openWorkspace', args: { path: action.path, grant: action.grant } }
+    case 'focus_pane': return { address: 'ui.focusPane', args: { paneId: action.paneId } }
+    case 'open_path': return { address: 'ui.openPath', args: { path: action.path } }
+    case 'open_temp_file': return { address: 'ui.openTempFile', args: { name: action.name, content: action.content } }
+    case 'open_main_window': return { address: 'ui.openMainWindow', args: { path: repositoryPathOf(action.workspace_path) } }
+    case 'open_branch_diff_window': return {
+      address: 'ui.openBranchDiffWindow',
+      args: { repositoryPath: repositoryPathOf(action.workspace_path), base: action.base },
+    }
+    case 'open_git_window': return {
+      address: 'ui.openGitWindow',
+      args: defined({
+        repositoryPath: repositoryPathOf(action.workspace_path),
+        path: action.filepath, staged: action.staged, commit: action.commit, base: action.base, compare: action.compare,
+      }),
+    }
+    case 'open_git_history_window': return {
+      address: 'ui.openGitHistoryWindow', args: { repositoryPath: repositoryPathOf(action.workspace_path) },
+    }
+    case 'open_git_accounts': return { address: 'ui.openGitAccounts', args: {} }
+    case 'execute_host_command': return { address: 'ui.executeHostCommand', args: { command: action.command } }
+    case 'open_file': return {
+      address: 'ui.openGitTarget',
+      args: { kind: 'file', repositoryPath: repositoryPathOf(action.payload.workspace_path), path: action.payload.filepath, name: action.payload.name },
+    }
+    case 'open_diff': return {
+      address: 'ui.openGitTarget',
+      args: defined({
+        kind: 'diff', repositoryPath: repositoryPathOf(action.payload.workspace_path), path: action.payload.filepath,
+        name: action.payload.name, staged: action.payload.staged, commit: action.payload.commit,
+      }),
+    }
+    case 'open_conflict': return {
+      address: 'ui.openGitTarget',
+      args: { kind: 'conflict', repositoryPath: repositoryPathOf(action.payload.workspace_path), path: action.payload.filepath, name: action.payload.name },
+    }
+    case 'open_branch_diff': return {
+      address: 'ui.openGitTarget',
+      args: { kind: 'branchDiff', repositoryPath: repositoryPathOf(action.payload.workspace_path), base: action.payload.base, compare: action.payload.compare },
+    }
+    case 'dispatch_issue': return { address: 'aiCli.dispatchIssue', args: { paneId: action.payload.paneId, issue: action.payload.issue } }
+    case 'spawn_for_issue': return {
+      address: 'aiCli.spawnForIssue',
+      args: { agentKey: action.payload.agentKey, mode: action.payload.mode, issue: action.payload.issue, provider: action.payload.provider },
+    }
   }
 }
 
 /** The standalone Git window needs picker provenance without gaining the
  * generic workspace-opening UI port. */
 export function createPluginGitWorkspaceGrantPort(sdk: PluginCapabilitySdk): GitWorkspaceGrantPort {
-  const request = <TPayload = unknown>(operation: string, payload: Record<string, unknown> = {}) =>
-    requireOk<TPayload>(sdk.hostRequest('git.contribution', { operation, payload }))
   return {
-    async pickWorkspace(defaultPath) {
-      const payload = await request<{ path: string | null; grant: string | null }>('pick_workspace', {
-        ...(defaultPath ? { default_path: defaultPath } : {}),
-      })
-      return typeof payload?.path === 'string' && typeof payload.grant === 'string'
-        ? { path: payload.path, grant: payload.grant }
-        : null
-    },
+    pickWorkspace: (defaultPath) => pickWorkspace(sdk, defaultPath),
     async openWorkspace(selection) {
-      await request('open_workspace', { path: selection.path, grant: selection.grant })
+      await requireOk(sdk.call('ui.openWorkspace', { path: selection.path, grant: selection.grant }))
     },
     async openKnownWorktree(path) {
-      await request('open_worktree', { path })
+      await requireOk(sdk.call('ui.openWorktree', { path }))
     },
   }
 }
@@ -307,7 +377,7 @@ export function createPluginLegacyRepoSelectionPort(sdk: PluginCapabilitySdk): L
     async readLegacyRepoSelection() {
       try {
         const payload = await requireOk<{ selection?: string | null }>(
-          sdk.hostRequest('git.legacyRepoSelection', {}),
+          sdk.call('ui.readLegacyGitRepoSelection', {}),
         )
         return typeof payload?.selection === 'string' ? payload.selection : null
       } catch {
@@ -320,38 +390,14 @@ export function createPluginLegacyRepoSelectionPort(sdk: PluginCapabilitySdk): L
 export function createPluginGitContributionHostPort(sdk: PluginCapabilitySdk): PluginGitContributionHostPort {
   return {
     async getState(): Promise<GitContributionState | null> {
-      return requireOk<GitContributionState | null>(sdk.hostRequest('git.contribution', { operation: 'get_state' }))
+      return requireOk<GitContributionState | null>(sdk.call('ui.readGitSidebarState', {}))
     },
     async dispatch(action: GitContributionAction): Promise<void> {
-      const payload = 'payload' in action ? action.payload : (() => {
-        switch (action.operation) {
-          case 'changes_count': return { count: action.count }
-          case 'open_workspace': return { path: action.path, grant: action.grant }
-          case 'focus_pane': return { paneId: action.paneId }
-          case 'open_path': return { path: action.path }
-          case 'open_temp_file': return { name: action.name, content: action.content }
-          case 'open_main_window': return { workspace_path: action.workspace_path }
-          case 'open_branch_diff_window': return { workspace_path: action.workspace_path, base: action.base }
-          case 'open_git_window': return {
-            workspace_path: action.workspace_path,
-            ...(action.filepath === undefined ? {} : { filepath: action.filepath }),
-            ...(action.staged === undefined ? {} : { staged: action.staged }),
-            ...(action.commit === undefined ? {} : { commit: action.commit }),
-            ...(action.base === undefined ? {} : { base: action.base }),
-            ...(action.compare === undefined ? {} : { compare: action.compare }),
-          }
-          case 'open_git_history_window': return { workspace_path: action.workspace_path }
-          case 'open_git_accounts': return {}
-          case 'execute_host_command': return { command: action.command }
-        }
-      })()
-      await requireOk(sdk.hostRequest('git.contribution', {
-        operation: action.operation,
-        payload,
-      }))
+      const { address, args } = contributionCall(action)
+      await requireOk(sdk.call(address, args))
     },
     onStateChanged(callback) {
-      return sdk.subscribe('git.contribution.state', (payload) => {
+      return sdk.subscribe('ui.gitSidebarStateChanged', (payload) => {
         if (payload && typeof payload === 'object') callback(payload as GitContributionState)
       })
     },

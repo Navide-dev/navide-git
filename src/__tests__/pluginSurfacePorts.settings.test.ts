@@ -40,7 +40,7 @@ function makeSdk() {
     autoRestart: { value: null },
     request,
     subscribe: vi.fn(() => () => undefined),
-    hostRequest: vi.fn(),
+    call: vi.fn(),
   } as unknown as PluginCapabilitySdk
   return { sdk, request, requests }
 }
@@ -113,42 +113,43 @@ describe('navide.git v2 settings port', () => {
 })
 
 describe('navide.git workspace grant port', () => {
-  it('uses the private Host contribution bridge for picker provenance and open', async () => {
+  it('uses the public picker, workspace and worktree capabilities', async () => {
     const { sdk } = makeSdk()
-    const hostRequests: Array<{ action: string; payload: Record<string, unknown> }> = []
-    const hostRequest = async <TPayload = unknown>(
-      action: string,
-      payload: Record<string, unknown> = {},
-    ): Promise<PortResponse<TPayload>> => {
-      hostRequests.push({ action, payload })
-      const response = action === 'git.contribution' && payload.operation === 'pick_workspace'
-        ? { path: '/picked', grant: 'opaque-grant' }
-        : { accepted: true }
+    const calls: Array<{ address: string; args: Record<string, unknown> }> = []
+    sdk.call = (async <TPayload = unknown>(address: string, args: Record<string, unknown> = {}): Promise<PortResponse<TPayload>> => {
+      calls.push({ address, args })
+      const response = address === 'ui.pickWorkspace' ? { path: '/picked', grant: 'opaque-grant' } : { ok: true }
       return { ok: true, payload: response as TPayload, error: null }
-    }
-    sdk.hostRequest = hostRequest
+    }) as PluginCapabilitySdk['call']
     const port = createPluginGitWorkspaceGrantPort(sdk)
 
     await expect(port.pickWorkspace('/default')).resolves.toEqual({ path: '/picked', grant: 'opaque-grant' })
     await port.openWorkspace({ path: '/cloned/repo', grant: 'derived-grant' })
     await port.openKnownWorktree('/workspace/worktrees/topic')
 
-    expect(hostRequests).toEqual([
-      { action: 'git.contribution', payload: { operation: 'pick_workspace', payload: { default_path: '/default' } } },
-      { action: 'git.contribution', payload: { operation: 'open_workspace', payload: { path: '/cloned/repo', grant: 'derived-grant' } } },
-      { action: 'git.contribution', payload: { operation: 'open_worktree', payload: { path: '/workspace/worktrees/topic' } } },
+    expect(calls).toEqual([
+      { address: 'ui.pickWorkspace', args: { defaultPath: '/default' } },
+      { address: 'ui.openWorkspace', args: { path: '/cloned/repo', grant: 'derived-grant' } },
+      { address: 'ui.openWorktree', args: { path: '/workspace/worktrees/topic' } },
     ])
+  })
+
+  it('reports a cancelled picker as no selection', async () => {
+    const { sdk } = makeSdk()
+    sdk.call = vi.fn(async () => ({ ok: true, payload: null, error: null })) as PluginCapabilitySdk['call']
+    await expect(createPluginGitWorkspaceGrantPort(sdk).pickWorkspace()).resolves.toBeNull()
+    expect(sdk.call).toHaveBeenCalledWith('ui.pickWorkspace', {})
   })
 })
 
 describe('navide.git legacy repository selection port', () => {
-  it('reads only the selected repository through the narrow Host action', async () => {
+  it('reads only the selected repository through the first-party capability', async () => {
     const { sdk } = makeSdk()
-    sdk.hostRequest = vi.fn(async (action, payload) => {
-      expect(action).toBe('git.legacyRepoSelection')
-      expect(payload).toEqual({})
+    sdk.call = vi.fn(async (address, args) => {
+      expect(address).toBe('ui.readLegacyGitRepoSelection')
+      expect(args).toEqual({})
       return { ok: true, payload: { selection: '/workspace/nested' }, error: null }
-    }) as PluginCapabilitySdk['hostRequest']
+    }) as PluginCapabilitySdk['call']
 
     await expect(createPluginLegacyRepoSelectionPort(sdk).readLegacyRepoSelection())
       .resolves.toBe('/workspace/nested')
@@ -156,28 +157,41 @@ describe('navide.git legacy repository selection port', () => {
 })
 
 describe('navide.git Host command port', () => {
-  it('sends a fixed Host command through the narrow contribution action', async () => {
+  it('sends a fixed Host command through ui.executeHostCommand', async () => {
     const { sdk } = makeSdk()
-    sdk.hostRequest = vi.fn(async () => ({ ok: true, payload: null, error: null }))
+    sdk.call = vi.fn(async () => ({ ok: true, payload: { ok: true }, error: null })) as PluginCapabilitySdk['call']
 
     await createPluginGitContributionHostPort(sdk).dispatch({
       operation: 'execute_host_command',
       command: 'workbench.action.openGitWindow',
     })
 
-    expect(sdk.hostRequest).toHaveBeenCalledWith('git.contribution', {
-      operation: 'execute_host_command',
-      payload: { command: 'workbench.action.openGitWindow' },
-    })
+    expect(sdk.call).toHaveBeenCalledWith('ui.executeHostCommand', { command: 'workbench.action.openGitWindow' })
+  })
+
+  it('fails the dispatch when the Host refuses it', async () => {
+    const { sdk } = makeSdk()
+    sdk.call = vi.fn(async () => ({ ok: false, payload: null, error: { code: 'CAPABILITY_DENIED', message: 'no' } })) as PluginCapabilitySdk['call']
+    await expect(createPluginGitContributionHostPort(sdk).dispatch({ operation: 'open_git_accounts' })).rejects.toThrow('no')
+  })
+
+  it('reads and follows the sidebar state through the public address and event', async () => {
+    const { sdk } = makeSdk()
+    const state = { workspacePath: '/workspace', analyzerModel: '', dispatchTargets: [], availableAgents: [], issueHandoffs: {} }
+    sdk.call = vi.fn(async () => ({ ok: true, payload: state, error: null })) as PluginCapabilitySdk['call']
+    const port = createPluginGitContributionHostPort(sdk)
+    await expect(port.getState()).resolves.toEqual(state)
+    expect(sdk.call).toHaveBeenCalledWith('ui.readGitSidebarState', {})
+    port.onStateChanged(() => undefined)
+    expect(sdk.subscribe).toHaveBeenCalledWith('ui.gitSidebarStateChanged', expect.any(Function))
   })
 })
 
 describe('navide.git account port', () => {
   it('lists safe metadata and mutates only the Host-bound workspace account', async () => {
     const { sdk } = makeSdk()
-    sdk.hostRequest = vi.fn(async (_action, request) => {
-      const operation = request.operation
-      if (operation === 'list') {
+    sdk.call = vi.fn(async (address) => {
+      if (address === 'ui.listGitAccounts') {
         return {
           ok: true,
           payload: {
@@ -189,30 +203,27 @@ describe('navide.git account port', () => {
           error: null,
         }
       }
-      if (operation === 'get_binding') {
+      if (address === 'ui.getGitAccountBinding') {
         return { ok: true, payload: { accountId: 'account-1' }, error: null }
       }
-      return { ok: true, payload: { ok: true }, error: null }
-    }) as PluginCapabilitySdk['hostRequest']
+      return { ok: true, payload: { accountId: 'account-1' }, error: null }
+    }) as PluginCapabilitySdk['call']
     const port = createPluginGitAccountPort(sdk)
+    const token = ['fake', 'token', 'value'].join('-')
 
     await port.refresh()
     expect(port.accounts.value).toEqual([{
       id: 'account-1', label: 'GitHub', host: 'github.com', username: 'octocat', tokenLast4: '1234',
     }])
     await expect(port.getBinding()).resolves.toBe('account-1')
-    await expect(port.addAccount({ label: 'Work', host: 'gitlab.com', username: 'me', token: 'secret' })).resolves.toBe(true)
+    await expect(port.addAccount({ label: 'Work', host: 'gitlab.com', username: 'me', token })).resolves.toBe(true)
     await expect(port.bind('account-1')).resolves.toBe(true)
     await expect(port.unbind()).resolves.toBe(true)
 
-    expect(sdk.hostRequest).toHaveBeenCalledWith('git.account', {
-      operation: 'get_binding', payload: {},
-    })
-    expect(sdk.hostRequest).toHaveBeenCalledWith('git.account', {
-      operation: 'bind', payload: { accountId: 'account-1' },
-    })
-    expect(sdk.hostRequest).toHaveBeenCalledWith('git.account', {
-      operation: 'unbind', payload: {},
-    })
+    expect(sdk.call).toHaveBeenCalledWith('ui.listGitAccounts', {})
+    expect(sdk.call).toHaveBeenCalledWith('ui.getGitAccountBinding', {})
+    expect(sdk.call).toHaveBeenCalledWith('ui.addGitAccount', { label: 'Work', host: 'gitlab.com', username: 'me', token })
+    expect(sdk.call).toHaveBeenCalledWith('ui.bindGitAccount', { accountId: 'account-1' })
+    expect(sdk.call).toHaveBeenCalledWith('ui.unbindGitAccount', {})
   })
 })
